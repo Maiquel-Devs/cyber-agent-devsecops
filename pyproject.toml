@@ -21,3 +21,6 @@ aegis = "main:app"
 [tool.setuptools]
 py-modules = ["main", "config"]
 packages = ["core", "core.agents", "hooks"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
