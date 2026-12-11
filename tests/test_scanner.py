@@ -74,3 +74,138 @@ def test_scan_propagates_git_error(monkeypatch):
     monkeypatch.setattr(scanner, "get_staged_diff", boom)
     with pytest.raises(GitEngineError):
         scanner.scan_staged(agent=FakeAgent())
+
+
+def test_annotate_numbers_added_lines_from_hunk_header():
+    diff = (
+        "diff --git a/a.py b/a.py\n"
+        "--- a/a.py\n"
+        "+++ b/a.py\n"
+        "@@ -10,2 +40,3 @@\n"
+        " ctx\n"
+        "+one\n"
+        "+two\n"
+    )
+    result = scanner.annotate_added_lines(diff)
+    assert "+[new:41] one\n" in result
+    assert "+[new:42] two\n" in result
+    assert "+++ b/a.py\n" in result
+
+
+def test_annotate_leaves_removed_and_context_lines_unchanged():
+    diff = "@@ -1,3 +1,3 @@\n ctx\n-old\n+new\n tail\n+last\n"
+    result = scanner.annotate_added_lines(diff)
+    assert result == (
+        "@@ -1,3 +1,3 @@\n ctx\n-old\n+[new:2] new\n tail\n+[new:4] last\n"
+    )
+
+
+def test_annotate_returns_input_unchanged_without_hunk_header():
+    assert scanner.annotate_added_lines(DIFF_A) == DIFF_A
+
+
+def test_annotate_keeps_plus_as_first_character():
+    result = scanner.annotate_added_lines("@@ -0,0 +12,1 @@\n+query = 1\n")
+    assert result == "@@ -0,0 +12,1 @@\n+[new:12] query = 1\n"
+
+
+def test_strip_annotation_handles_both_forms():
+    assert scanner.strip_annotation("+[new:12] query = 1") == "+query = 1"
+    assert scanner.strip_annotation("[new:12] +query = 1") == "+query = 1"
+    assert scanner.strip_annotation("+query = 1") == "+query = 1"
+
+
+def test_strip_annotation_round_trips_two_hunks():
+    diff = (
+        "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n"
+        "@@ -1,2 +1,3 @@\n ctx\n-old\n+new\n+more\n"
+        "@@ -20,1 +21,2 @@\n ctx2\n+tail\n"
+    ).replace("\n", "\r\n")
+    assert scanner.strip_annotation(scanner.annotate_added_lines(diff)) == diff
+
+
+def test_scan_strips_annotation_from_fix_diff(monkeypatch):
+    class AnnotatedFixAgent:
+        def analyze(self, diff):
+            fix = "--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n-x\n+[new:1] y\n"
+            return ScanReport(
+                findings=[
+                    Finding(
+                        file="a.py",
+                        line=1,
+                        cwe="CWE-89",
+                        owasp="A03:2021 - Injection",
+                        severity="High",
+                        description="d",
+                        fix_diff=fix,
+                    )
+                ]
+            )
+
+    monkeypatch.setattr(scanner, "get_staged_diff", lambda: DIFF_A)
+    report = scanner.scan_staged(agent=AnnotatedFixAgent())
+    assert "[new:" not in report.findings[0].fix_diff
+    assert report.findings[0].fix_diff.endswith("+y\n")
+
+
+SECRET_DIFF = (
+    "diff --git a/app.py b/app.py\n"
+    "new file mode 100644\n"
+    "--- /dev/null\n"
+    "+++ b/app.py\n"
+    "@@ -0,0 +1,4 @@\n"
+    "+import os\n"
+    "+\n"
+    '+API_KEY = "sk-live-1234567890abcdef"\n'
+    '+name = "short"\n'
+)
+
+
+def _secret_finding(line, cwe="CWE-798"):
+    return Finding(
+        file="app.py",
+        line=line,
+        cwe=cwe,
+        owasp="A07:2021 - Identification and Authentication Failures",
+        severity="High",
+        description="d",
+        fix_diff="",
+    )
+
+
+class StaticAgent:
+    def __init__(self, findings):
+        self.findings = findings
+
+    def analyze(self, diff):
+        return ScanReport(findings=list(self.findings))
+
+
+def test_detect_secrets_finds_api_key_on_right_line():
+    found = scanner.detect_secrets(SECRET_DIFF)
+    assert [(f.file, f.line, f.cwe) for f in found] == [("app.py", 3, "CWE-798")]
+    assert found[0].severity == "High"
+    assert found[0].fix_diff == ""
+
+
+def test_detect_secrets_ignores_short_values_and_removed_lines():
+    diff = (
+        "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n"
+        "@@ -1,2 +1,2 @@\n"
+        '-password = "hunter2hunter2"\n'
+        '+password = "abc"\n'
+        ' token = "context-line-value"\n'
+    )
+    assert scanner.detect_secrets(diff) == []
+
+
+def test_scan_reports_secret_when_model_finds_nothing(monkeypatch):
+    monkeypatch.setattr(scanner, "get_staged_diff", lambda: SECRET_DIFF)
+    report = scanner.scan_staged(agent=StaticAgent([]))
+    assert [(f.line, f.cwe) for f in report.findings] == [(3, "CWE-798")]
+
+
+def test_scan_does_not_duplicate_model_secret_finding(monkeypatch):
+    monkeypatch.setattr(scanner, "get_staged_diff", lambda: SECRET_DIFF)
+    report = scanner.scan_staged(agent=StaticAgent([_secret_finding(3)]))
+    assert len(report.findings) == 1
