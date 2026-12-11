@@ -75,3 +75,11 @@ def test_system_prompt_keywords():
 def test_base_agent_is_abstract():
     with pytest.raises(TypeError):
         BaseAgent(FakeClient())
+
+
+def test_system_prompt_mentions_secrets_eval_and_fix_diff():
+    from core.agents.security_agent import SYSTEM_PROMPT
+
+    assert "CWE-798" in SYSTEM_PROMPT
+    assert "CWE-95" in SYSTEM_PROMPT
+    assert "fix_diff" in SYSTEM_PROMPT
