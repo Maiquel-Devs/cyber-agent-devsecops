@@ -1,0 +1,15 @@
+.git
+.venv
+venv
+.env
+.idea
+.vscode
+__pycache__
+*.pyc
+*.egg-info
+SECURITY_REPORT.md
+.pytest_cache
+.mypy_cache
+.ruff_cache
+dist
+build
