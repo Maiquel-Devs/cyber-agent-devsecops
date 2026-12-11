@@ -39,8 +39,20 @@ def group_chunks(file_diffs: list[str], max_chars: int = DEFAULT_MAX_CHARS) -> l
     return chunks
 
 
-def scan_staged(max_chars: int = DEFAULT_MAX_CHARS, agent=None) -> ScanReport:
+def _is_excluded(file_diff: str, prefixes: tuple[str, ...]) -> bool:
+    """Return True if the file diff header matches any excluded path prefix."""
+    return any(file_diff.startswith(f"diff --git a/{p}") for p in prefixes)
+
+
+def scan_staged(
+    max_chars: int = DEFAULT_MAX_CHARS,
+    agent=None,
+    exclude_prefixes: tuple[str, ...] = (),
+) -> ScanReport:
     """Scan the staged diff and return the merged report.
+
+    exclude_prefixes: file diffs whose path starts with any of these prefixes
+    are dropped before scanning. If nothing remains, the agent is not called.
 
     GitEngineError, OllamaError and AgentError are intentionally not caught.
     """
@@ -49,8 +61,12 @@ def scan_staged(max_chars: int = DEFAULT_MAX_CHARS, agent=None) -> ScanReport:
     diff = get_staged_diff()
     if not diff.strip():
         return ScanReport(findings=[])
-    chunks = group_chunks(split_diff_by_file(diff), max_chars)
+    file_diffs = split_diff_by_file(diff)
+    if exclude_prefixes:
+        file_diffs = [d for d in file_diffs if not _is_excluded(d, exclude_prefixes)]
+        if not file_diffs:
+            return ScanReport(findings=[])
     findings = []
-    for chunk in chunks:
+    for chunk in group_chunks(file_diffs, max_chars):
         findings.extend(agent.analyze(chunk).findings)
     return ScanReport(findings=findings)
