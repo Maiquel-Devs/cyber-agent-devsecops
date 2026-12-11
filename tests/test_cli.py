@@ -26,7 +26,7 @@ def make_finding(severity: str = "High") -> Finding:
 def set_report(monkeypatch):
     def _set(*severities: str) -> None:
         report = ScanReport(findings=[make_finding(s) for s in severities])
-        monkeypatch.setattr(main, "scan_staged", lambda: report)
+        monkeypatch.setattr(main, "scan_staged", lambda **kwargs: report)
 
     return _set
 
@@ -104,7 +104,7 @@ def test_fix_apply(set_report, monkeypatch):
 
 
 def test_scan_git_error(monkeypatch, tmp_path):
-    def boom():
+    def boom(**kwargs):
         raise GitEngineError("not a git repository")
 
     monkeypatch.setattr(main, "scan_staged", boom)
@@ -115,7 +115,7 @@ def test_scan_git_error(monkeypatch, tmp_path):
 
 
 def test_fix_ollama_error(monkeypatch):
-    def boom():
+    def boom(**kwargs):
         raise OllamaError("connection refused")
 
     monkeypatch.setattr(main, "scan_staged", boom)
